@@ -1,0 +1,360 @@
+// =============================================================================
+// PERFORMANCE MEASUREMENT SYSTEM - DAX MEASURES
+// =============================================================================
+
+// -----------------------------------------------------------------------------
+// 1. BASE CALCULATION MEASURES
+// -----------------------------------------------------------------------------
+
+// Calculate the raw value based on input structure (Fixed vs Non-Fixed)
+Raw Value = 
+VAR _IsFixed = SELECTEDVALUE('ut_metric'[ut_isfixed])
+VAR _Numerator = SUM('ut_metricentry'[Numerator])
+VAR _Denominator = SUM('ut_metricentry'[Denominator])
+RETURN
+IF(
+    _IsFixed,
+    _Numerator,
+    IF(_Denominator = 0, 0, _Numerator / _Denominator)
+)
+
+// Calculate YTD Value based on frequency and calculation type
+YTD Value = 
+VAR _IsMonthly = SELECTEDVALUE('ut_metric'[ut_ismonthly])
+VAR _IsAnnual = SELECTEDVALUE('ut_metric'[ut_isannual])
+VAR _IsAverage = SELECTEDVALUE('ut_metric'[ut_isaverage])
+VAR _IsSum = SELECTEDVALUE('ut_metric'[ut_issum])
+VAR _IsFixed = SELECTEDVALUE('ut_metric'[ut_isfixed])
+
+VAR _CurrentFiscalMonth = MAX('ut_month'[Fiscal Month Number])
+
+VAR _YTDData = 
+    FILTER(
+        ALL('ut_metricentry'),
+        'ut_metricentry'[ut_fiscalmonth] <= _CurrentFiscalMonth &&
+        'ut_metricentry'[ut_metric] = SELECTEDVALUE('ut_metric'[ut_metric])
+    )
+
+VAR _YTDCalculation = 
+    SWITCH(
+        TRUE(),
+        _IsAnnual, [Raw Value],
+        _IsMonthly && _IsAverage, 
+            AVERAGEX(_YTDData, 
+                IF(_IsFixed, 
+                    'ut_metricentry'[Numerator],
+                    IF('ut_metricentry'[Denominator] = 0, 0, 
+                       'ut_metricentry'[Numerator] / 'ut_metricentry'[Denominator])
+                )
+            ),
+        _IsMonthly && _IsSum && _IsFixed,
+            SUMX(_YTDData, 'ut_metricentry'[Numerator]),
+        _IsMonthly && _IsSum && NOT _IsFixed,
+            VAR _TotalNum = SUMX(_YTDData, 'ut_metricentry'[Numerator])
+            VAR _TotalDen = SUMX(_YTDData, 'ut_metricentry'[Denominator])
+            RETURN IF(_TotalDen = 0, 0, _TotalNum / _TotalDen),
+        0
+    )
+
+RETURN _YTDCalculation
+
+// Apply output unit conversion
+YTD Value Formatted = 
+VAR _RawYTD = [YTD Value]
+VAR _InputUnit = SELECTEDVALUE('ut_metric'[ut_inputunitofmeasure])
+VAR _OutputUnit = SELECTEDVALUE('ut_metric'[ut_outputunitofmeasure])
+
+VAR _ConvertedValue = 
+    SWITCH(
+        TRUE(),
+        // Input is decimal/currency, output is percent
+        (_InputUnit IN {2, 3}) && _OutputUnit = 0, _RawYTD * 100,
+        // Input is percent, output is percent (no conversion)
+        _InputUnit = 0 && _OutputUnit = 0, _RawYTD,
+        // All other cases (no conversion needed)
+        _RawYTD
+    )
+
+RETURN _ConvertedValue
+
+// -----------------------------------------------------------------------------
+// 2. THRESHOLD CALCULATIONS
+// -----------------------------------------------------------------------------
+
+// Calculate YTD thresholds based on current fiscal month
+YTD Min = 
+VAR _CurrentMonth = MAX('ut_month'[Fiscal Month Number])
+VAR _AnnualMin = SELECTEDVALUE('ut_metric'[Min])
+RETURN (_AnnualMin / 12) * _CurrentMonth
+
+YTD Target = 
+VAR _CurrentMonth = MAX('ut_month'[Fiscal Month Number])
+VAR _AnnualTarget = SELECTEDVALUE('ut_metric'[Target])
+RETURN (_AnnualTarget / 12) * _CurrentMonth
+
+YTD Max = 
+VAR _CurrentMonth = MAX('ut_month'[Fiscal Month Number])
+VAR _AnnualMax = SELECTEDVALUE('ut_metric'[Max])
+RETURN (_AnnualMax / 12) * _CurrentMonth
+
+// Additional threshold calculations
+Half Min = [YTD Min] * 0.5
+Min 80 = [YTD Min] * 0.8
+Min 120 = [YTD Min] * 1.2
+Min 150 = [YTD Min] * 1.5
+
+// -----------------------------------------------------------------------------
+// 3. COLOR DETERMINATION
+// -----------------------------------------------------------------------------
+
+Performance Color = 
+VAR _YTDValue = [YTD Value Formatted]
+VAR _IsIncreasing = SELECTEDVALUE('ut_metric'[ut_isincreasing])
+VAR _YTDMin = [YTD Min]
+VAR _YTDTarget = [YTD Target]
+VAR _YTDMax = [YTD Max]
+VAR _HalfMin = [Half Min]
+VAR _Min80 = [Min 80]
+VAR _Min120 = [Min 120]
+VAR _Min150 = [Min 150]
+
+VAR _HasData = NOT ISBLANK(_YTDValue)
+
+VAR _IncreasingColor = 
+    SWITCH(
+        TRUE(),
+        NOT _HasData, "Clear Zero",
+        _YTDValue < 0 || _YTDValue < _HalfMin, "Dark Red Zero",
+        _YTDValue < _Min80, "Dark Red",
+        _YTDValue < _YTDMin, "Light Red",
+        _YTDValue < _YTDTarget, "Yellow",
+        _YTDValue < _YTDMax, "Light Green",
+        "Dark Green"
+    )
+
+VAR _DecreasingColor = 
+    SWITCH(
+        TRUE(),
+        NOT _HasData, "Clear Zero",
+        _YTDValue > _Min150, "Dark Red Zero",
+        _YTDValue > _Min120, "Dark Red",
+        _YTDValue > _YTDMin, "Light Red",
+        _YTDValue > _YTDTarget, "Yellow",
+        _YTDValue > _YTDMax, "Light Green",
+        "Dark Green"
+    )
+
+RETURN
+IF(_IsIncreasing, _IncreasingColor, _DecreasingColor)
+
+// -----------------------------------------------------------------------------
+// 4. BASE POINTS CALCULATION
+// -----------------------------------------------------------------------------
+
+Base Points = 
+VAR _YTDValue = [YTD Value Formatted]
+VAR _IsIncreasing = SELECTEDVALUE('ut_metric'[ut_isincreasing])
+VAR _TotalPoints = SELECTEDVALUE('ut_metriclink'[Points])
+VAR _YTDMin = [YTD Min]
+VAR _YTDTarget = [YTD Target]
+VAR _YTDMax = [YTD Max]
+VAR _HalfMin = [Half Min]
+VAR _Min80 = [Min 80]
+VAR _Min120 = [Min 120]
+VAR _Min150 = [Min 150]
+
+VAR _IncreasingBase = 
+    SWITCH(
+        TRUE(),
+        _YTDValue < _HalfMin, _TotalPoints * 0,
+        _YTDValue < _Min80, _TotalPoints * 0.2,
+        _YTDValue < _YTDMin, _TotalPoints * 0.4,
+        _YTDValue < _YTDTarget, _TotalPoints * 0.6,
+        _YTDValue < _YTDMax, _TotalPoints * 0.8,
+        _TotalPoints
+    )
+
+VAR _DecreasingBase = 
+    SWITCH(
+        TRUE(),
+        _YTDValue > _Min150, _TotalPoints * 0,
+        _YTDValue > _Min120, _TotalPoints * 0.2,
+        _YTDValue > _YTDMin, _TotalPoints * 0.4,
+        _YTDValue > _YTDTarget, _TotalPoints * 0.6,
+        _YTDValue > _YTDMax, _TotalPoints * 0.8,
+        _TotalPoints
+    )
+
+RETURN
+IF(_IsIncreasing, _IncreasingBase, _DecreasingBase)
+
+// -----------------------------------------------------------------------------
+// 5. ADDITIONAL POINTS CALCULATION
+// -----------------------------------------------------------------------------
+
+Additional Points = 
+VAR _YTDValue = [YTD Value Formatted]
+VAR _IsIncreasing = SELECTEDVALUE('ut_metric'[ut_isincreasing])
+VAR _TotalPoints = SELECTEDVALUE('ut_metriclink'[Points])
+VAR _YTDMin = [YTD Min]
+VAR _YTDTarget = [YTD Target]
+VAR _YTDMax = [YTD Max]
+VAR _HalfMin = [Half Min]
+VAR _Min80 = [Min 80]
+VAR _Min120 = [Min 120]
+VAR _Min150 = [Min 150]
+
+VAR _AdditionalPointsAvailable = _TotalPoints * 0.2
+
+VAR _IncreasingAdditional = 
+    SWITCH(
+        TRUE(),
+        // Dark Red (>= 50% Min, < 80% Min)
+        _YTDValue >= _HalfMin && _YTDValue < _Min80,
+            _AdditionalPointsAvailable * ((_YTDValue - _HalfMin) / (_Min80 - _HalfMin)),
+        
+        // Light Red (>= 80% Min, < Min)
+        _YTDValue >= _Min80 && _YTDValue < _YTDMin,
+            _AdditionalPointsAvailable * ((_YTDValue - _Min80) / (_YTDMin - _Min80)),
+        
+        // Yellow (>= Min, < Target)
+        _YTDValue >= _YTDMin && _YTDValue < _YTDTarget,
+            _AdditionalPointsAvailable * ((_YTDValue - _YTDMin) / (_YTDTarget - _YTDMin)),
+        
+        // Light Green (>= Target, < Max)
+        _YTDValue >= _YTDTarget && _YTDValue < _YTDMax,
+            _AdditionalPointsAvailable * ((_YTDValue - _YTDTarget) / (_YTDMax - _YTDTarget)),
+        
+        // No additional points for other ranges
+        0
+    )
+
+VAR _DecreasingAdditional = 
+    SWITCH(
+        TRUE(),
+        // Dark Red (<= 150% Min, > 120% Min)
+        _YTDValue <= _Min150 && _YTDValue > _Min120,
+            _AdditionalPointsAvailable * ((_Min150 - _YTDValue) / (_Min150 - _Min120)),
+        
+        // Light Red (<= 120% Min, > Min)
+        _YTDValue <= _Min120 && _YTDValue > _YTDMin,
+            _AdditionalPointsAvailable * ((_Min120 - _YTDValue) / (_Min120 - _YTDMin)),
+        
+        // Yellow (<= Min, > Target)
+        _YTDValue <= _YTDMin && _YTDValue > _YTDTarget,
+            _AdditionalPointsAvailable * ((_YTDMin - _YTDValue) / (_YTDMin - _YTDTarget)),
+        
+        // Light Green (<= Target, > Max)
+        _YTDValue <= _YTDTarget && _YTDValue > _YTDMax,
+            _AdditionalPointsAvailable * ((_YTDTarget - _YTDValue) / (_YTDTarget - _YTDMax)),
+        
+        // No additional points for other ranges
+        0
+    )
+
+RETURN
+IF(_IsIncreasing, _IncreasingAdditional, _DecreasingAdditional)
+
+// -----------------------------------------------------------------------------
+// 6. FINAL POINTS CALCULATION
+// -----------------------------------------------------------------------------
+
+Points Earned = 
+VAR _YTDValue = [YTD Value Formatted]
+VAR _IsIncreasing = SELECTEDVALUE('ut_metric'[ut_isincreasing])
+VAR _TotalPoints = SELECTEDVALUE('ut_metriclink'[Points])
+VAR _YTDMax = [YTD Max]
+VAR _HalfMin = [Half Min]
+VAR _Min150 = [Min 150]
+
+VAR _BasePoints = [Base Points]
+VAR _AdditionalPoints = [Additional Points]
+
+VAR _FinalPoints = 
+    SWITCH(
+        TRUE(),
+        // Zero points conditions
+        (_IsIncreasing && (_YTDValue < 0 || _YTDValue < _HalfMin)), 0,
+        (NOT _IsIncreasing && _YTDValue > _Min150), 0,
+        
+        // Maximum points conditions
+        (_IsIncreasing && _YTDValue >= _YTDMax), _TotalPoints,
+        (NOT _IsIncreasing && _YTDValue <= _YTDMax), _TotalPoints,
+        
+        // Base + Additional points
+        _BasePoints + _AdditionalPoints
+    )
+
+RETURN _FinalPoints
+
+// -----------------------------------------------------------------------------
+// 7. HELPER MEASURES FOR DISPLAY
+// -----------------------------------------------------------------------------
+
+// Format the YTD Value for display based on output unit
+YTD Value Display = 
+VAR _Value = [YTD Value Formatted]
+VAR _OutputUnit = SELECTEDVALUE('ut_metric'[ut_outputunitofmeasure])
+
+RETURN
+SWITCH(
+    _OutputUnit,
+    0, FORMAT(_Value, "0.00") & "%",  // Percent
+    1, FORMAT(_Value, "0"),           // Integer
+    2, FORMAT(_Value, "0.00"),        // Decimal
+    3, FORMAT(_Value, "$#,##0.00"),   // Currency
+    FORMAT(_Value, "0.00")
+)
+
+// Performance Status Text
+Performance Status = 
+VAR _Color = [Performance Color]
+VAR _Points = [Points Earned]
+VAR _TotalPoints = SELECTEDVALUE('ut_metriclink'[Points])
+VAR _Percentage = IF(_TotalPoints = 0, 0, (_Points / _TotalPoints) * 100)
+
+RETURN
+_Color & " (" & FORMAT(_Percentage, "0.0") & "%)"
+
+// Color Code for Conditional Formatting
+Color Code = 
+VAR _Color = [Performance Color]
+RETURN
+SWITCH(
+    _Color,
+    "Dark Red Zero", "#8B0000",
+    "Dark Red", "#DC143C",
+    "Light Red", "#FF6B6B",
+    "Yellow", "#FFD700",
+    "Light Green", "#90EE90",
+    "Dark Green", "#006400",
+    "Clear Zero", "#FFFFFF",
+    "#CCCCCC"
+)
+
+// -----------------------------------------------------------------------------
+// 8. VALIDATION MEASURES
+// -----------------------------------------------------------------------------
+
+// Check if metric has required data
+Has Required Data = 
+VAR _HasNumerator = NOT ISBLANK(SUM('ut_metricentry'[Numerator]))
+VAR _IsFixed = SELECTEDVALUE('ut_metric'[ut_isfixed])
+VAR _HasDenominator = NOT ISBLANK(SUM('ut_metricentry'[Denominator]))
+
+RETURN
+IF(_IsFixed, _HasNumerator, _HasNumerator && _HasDenominator)
+
+// Data Quality Check
+Data Quality Status = 
+VAR _HasData = [Has Required Data]
+VAR _YTDValue = [YTD Value Formatted]
+VAR _IsValid = NOT ISBLANK(_YTDValue) && NOT ISERROR(_YTDValue)
+
+RETURN
+SWITCH(
+    TRUE(),
+    NOT _HasData, "Missing Data",
+    NOT _IsValid, "Invalid Calculation",
+    "Valid"
+)

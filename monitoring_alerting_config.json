@@ -1,0 +1,256 @@
+{
+  "monitoring_configuration": {
+    "system_name": "Power BI Enterprise Scorecard",
+    "environment": "Production",
+    "deployment_date": "2025-07-29",
+    "monitoring_enabled": true,
+    "alert_channels": {
+      "email": true,
+      "teams": false,
+      "servicenow": false
+    }
+  },
+  "performance_monitoring": {
+    "query_performance": {
+      "enabled": true,
+      "target_response_time_ms": 3000,
+      "warning_threshold_ms": 2500,
+      "critical_threshold_ms": 5000,
+      "monitoring_frequency": "continuous",
+      "alert_recipients": ["admin@yourorg.com", "powerbi-team@yourorg.com"]
+    },
+    "data_refresh": {
+      "enabled": true,
+      "schedule": "hourly_business_hours",
+      "success_rate_target": 99.0,
+      "failure_alert_immediate": true,
+      "timeout_minutes": 30,
+      "alert_recipients": ["admin@yourorg.com", "data-team@yourorg.com"]
+    },
+    "concurrent_users": {
+      "enabled": true,
+      "target_concurrent_users": 50,
+      "warning_threshold": 40,
+      "critical_threshold": 45,
+      "monitoring_interval_minutes": 5
+    }
+  },
+  "business_logic_monitoring": {
+    "point_allocation_compliance": {
+      "enabled": true,
+      "validation_frequency": "monthly",
+      "expected_total_points": 1000,
+      "tolerance_percentage": 0.1,
+      "validation_query": "SELECT SUM(ut_point) as total_points FROM MetricLink GROUP BY ut_scorecard",
+      "alert_on_deviation": true
+    },
+    "measure_accuracy_validation": {
+      "enabled": true,
+      "validation_frequency": "quarterly",
+      "reference_document": "Calculations.pdf",
+      "test_scenarios": [
+        {
+          "scenario": "6_band_classification",
+          "expected_bands": ["Dark Red Zero", "Dark Red", "Light Red", "Yellow", "Light Green", "Dark Green"],
+          "validation_method": "sample_data_test"
+        },
+        {
+          "scenario": "points_calculation",
+          "expected_ranges": {
+            "base_points": [0, 0.2, 0.4, 0.6, 0.8, 1.0],
+            "additional_points": [0, 0.2]
+          },
+          "validation_method": "formula_verification"
+        }
+      ]
+    },
+    "data_quality_checks": {
+      "enabled": true,
+      "validation_frequency": "daily",
+      "checks": [
+        {
+          "name": "null_value_check",
+          "description": "Verify no null values in key identifier columns",
+          "tables": ["Scorecard", "Priority", "Metric", "MetricEntry"],
+          "critical_columns": ["ID", "Name", "Code"]
+        },
+        {
+          "name": "relationship_integrity", 
+          "description": "Verify all foreign key relationships are valid",
+          "validation_query": "Check orphaned records in child tables",
+          "alert_on_failure": true
+        },
+        {
+          "name": "fiscal_month_consistency",
+          "description": "Verify fiscal month data is consistent and complete",
+          "validation_range": "current_fiscal_year",
+          "expected_months": 12
+        }
+      ]
+    }
+  },
+  "mcp_integration_monitoring": {
+    "pbixray_server_health": {
+      "enabled": true,
+      "health_check_frequency": "hourly",
+      "health_check_commands": [
+        "get_schema",
+        "list_tables"  
+      ],
+      "timeout_seconds": 30,
+      "alert_on_failure": true
+    },
+    "validation_commands": {
+      "enabled": true,
+      "execution_frequency": "daily",
+      "commands": [
+        {
+          "command": "get_schema",
+          "expected_tables": 6,
+          "timeout_seconds": 10
+        },
+        {
+          "command": "list_tables", 
+          "expected_result": ["Scorecard", "Priority", "Metric", "MetricEntry", "Month", "MetricLink"],
+          "timeout_seconds": 5
+        },
+        {
+          "command": "get_table_contents Scorecard --max-rows 1",
+          "expected_fields": ["ScorecardID", "ScorecardName", "ScorecardCode"],
+          "timeout_seconds": 15
+        }
+      ]
+    }
+  },
+  "user_experience_monitoring": {
+    "dashboard_load_times": {
+      "enabled": true,
+      "target_load_time_seconds": 5,
+      "warning_threshold_seconds": 4,
+      "critical_threshold_seconds": 8,
+      "monitoring_frequency": "continuous"
+    },
+    "user_adoption_tracking": {
+      "enabled": true,
+      "metrics": [
+        "daily_active_users",
+        "report_view_frequency", 
+        "drill_down_usage",
+        "slicer_interaction_rate"
+      ],
+      "reporting_frequency": "weekly",
+      "baseline_period_days": 30
+    },
+    "error_tracking": {
+      "enabled": true,
+      "track_dax_errors": true,
+      "track_visualization_errors": true,
+      "track_data_source_errors": true,
+      "alert_threshold": 5,
+      "alert_window_minutes": 15
+    }
+  },
+  "alert_rules": {
+    "critical_alerts": {
+      "immediate_notification": true,
+      "escalation_minutes": 15,
+      "conditions": [
+        "query_response_time > 5000ms",
+        "data_refresh_failure",
+        "mcp_server_unreachable",
+        "point_allocation_compliance_failure",
+        "schema_validation_failure"
+      ]
+    },
+    "warning_alerts": {
+      "notification_delay_minutes": 5,
+      "conditions": [
+        "query_response_time > 2500ms",
+        "concurrent_users > 40",
+        "dashboard_load_time > 4s",
+        "data_quality_check_warning"
+      ]
+    },
+    "informational_alerts": {
+      "notification_frequency": "daily_summary",
+      "conditions": [
+        "user_adoption_metrics",
+        "performance_trends",
+        "usage_statistics"
+      ]
+    }
+  },
+  "notification_settings": {
+    "email_configuration": {
+      "smtp_server": "smtp.yourorg.com",
+      "from_address": "powerbi-monitoring@yourorg.com",
+      "recipients": {
+        "admin_team": ["admin@yourorg.com", "powerbi-admin@yourorg.com"],
+        "business_team": ["business-owner@yourorg.com", "scorecard-manager@yourorg.com"],
+        "technical_team": ["dev-team@yourorg.com", "data-team@yourorg.com"]
+      }
+    },
+    "alert_templates": {
+      "critical_alert": {
+        "subject": "[CRITICAL] Power BI Scorecard Alert - {alert_type}",
+        "body_template": "Critical issue detected in Power BI Enterprise Scorecard:\n\nAlert: {alert_description}\nTimestamp: {timestamp}\nSeverity: Critical\nAction Required: Immediate\n\nDetails:\n{alert_details}\n\nPlease investigate immediately."
+      },
+      "warning_alert": {
+        "subject": "[WARNING] Power BI Scorecard Alert - {alert_type}",
+        "body_template": "Warning condition detected in Power BI Enterprise Scorecard:\n\nAlert: {alert_description}\nTimestamp: {timestamp}\nSeverity: Warning\nAction Required: Review within 1 hour\n\nDetails:\n{alert_details}"
+      }
+    }
+  },
+  "reporting_configuration": {
+    "performance_dashboard": {
+      "enabled": true,
+      "update_frequency": "real_time",
+      "metrics_displayed": [
+        "query_response_times",
+        "data_refresh_status", 
+        "concurrent_user_count",
+        "error_rates"
+      ]
+    },
+    "business_health_report": {
+      "enabled": true,
+      "generation_frequency": "weekly",
+      "content": [
+        "point_allocation_compliance_summary",
+        "measure_accuracy_validation_results",
+        "data_quality_assessment",
+        "user_adoption_trends"
+      ],
+      "distribution_list": ["business-owner@yourorg.com", "scorecard-manager@yourorg.com"]
+    },
+    "technical_health_report": {
+      "enabled": true,
+      "generation_frequency": "daily",
+      "content": [
+        "system_performance_summary",
+        "mcp_integration_status",
+        "error_log_summary",
+        "optimization_recommendations"
+      ],
+      "distribution_list": ["admin@yourorg.com", "dev-team@yourorg.com"]
+    }
+  },
+  "maintenance_windows": {
+    "scheduled_maintenance": {
+      "frequency": "monthly",
+      "duration_hours": 2,
+      "preferred_time": "Sunday 2:00 AM EST",
+      "activities": [
+        "system_health_validation",
+        "performance_optimization_review",
+        "mcp_server_maintenance",
+        "data_model_integrity_check"
+      ]
+    },
+    "emergency_maintenance": {
+      "escalation_contacts": ["admin@yourorg.com", "powerbi-admin@yourorg.com"],
+      "communication_channels": ["email", "teams_if_configured"],
+      "rollback_procedures": "documented_in_deployment_guide"
+    }
+  }
+}

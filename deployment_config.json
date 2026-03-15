@@ -1,0 +1,47 @@
+{
+  "environment": "Development",
+  "pbix_file": "Scorecard_Model_v1.pbix",
+  "expected_tables": {
+    "Scorecard": ["ScorecardID", "ScorecardName", "ScorecardCode"],
+    "Priority": ["PriorityID", "PriorityName", "Description"],
+    "Metric": [
+      "MetricID",
+      "MetricName",
+      "MinValue",
+      "MaxValue",
+      "TargetValue",
+      "IsDecreasing",
+      "IsIncreasing",
+      "IsAnnual",
+      "IsMonthly"
+    ],
+    "MetricEntry": ["MetricEntryID", "Numerator", "Denominator", "EntryDate"],
+    "Month": ["MonthID", "MonthName", "MonthNumber", "FiscalMonthNumber"],
+    "MetricLink": ["MetricLinkID", "AllocatedPoints"]
+  },
+  "performance_targets": {
+    "query_timeout_ms": 3000,
+    "refresh_timeout_minutes": 30,
+    "concurrent_users": 50
+  },
+  "test_scenarios": {
+    "data_model_tests": 3,
+    "dax_measure_tests": 3,
+    "business_logic_tests": 3,
+    "performance_tests": 2,
+    "visualization_tests": 3,
+    "user_experience_tests": 3
+  },
+  "deployment_settings": {
+    "workspace_name": "Enterprise Scorecard Production",
+    "service_principal_id": "[YOUR_SP_ID]",
+    "dataverse_environment": "[YOUR_DATAVERSE_URL]",
+    "enable_monitoring": true,
+    "enable_rls": true
+  },
+  "notification_settings": {
+    "email_alerts": true,
+    "teams_notifications": false,
+    "alert_recipients": ["admin@yourorg.com"]
+  }
+}

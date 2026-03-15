@@ -1,0 +1,398 @@
+-- ================================================================
+-- Power BI Scorecard DAX Measure Library
+-- Based on 6-Band Scoring System from Calculations.pdf
+-- ================================================================
+
+-- ================================================================
+-- CORE FOUNDATION MEASURES
+-- Status:  IMPLEMENTED - Complex frequency and calculation logic
+-- ================================================================
+
+YTD Value = 
+VAR CurrentMetric = SELECTEDVALUE(Metric[MetricID])
+VAR IsFixed = SELECTEDVALUE(Metric[IsFixed])
+VAR IsSum = SELECTEDVALUE(Metric[IsSum])
+VAR IsAverage = SELECTEDVALUE(Metric[IsAverage])
+VAR IsMonthly = SELECTEDVALUE(Metric[IsMonthly])
+VAR IsAnnual = SELECTEDVALUE(Metric[IsAnnual])
+VAR CurrentFiscalMonth = MAX(MetricEntry[ut_fiscalmonth])
+
+RETURN
+SWITCH(
+    TRUE(),
+    -- Annual metrics: single value entry
+    IsAnnual = TRUE, 
+        CALCULATE(
+            IF(IsFixed, 
+                SUM(MetricEntry[Numerator]),
+                DIVIDE(
+                    SUM(MetricEntry[Numerator]), 
+                    SUM(MetricEntry[Denominator]),
+                    BLANK()
+                )
+            ),
+            FILTER(
+                MetricEntry, 
+                MetricEntry[MetricID] = CurrentMetric
+            )
+        ),
+    
+    -- Monthly Sum calculation
+    IsMonthly = TRUE && IsSum = TRUE,
+        CALCULATE(
+            IF(IsFixed,
+                SUM(MetricEntry[Numerator]),
+                DIVIDE(
+                    SUM(MetricEntry[Numerator]), 
+                    SUM(MetricEntry[Denominator]),
+                    BLANK()
+                )
+            ),
+            FILTER(
+                ALL(MetricEntry),
+                MetricEntry[ut_fiscalmonth] <= CurrentFiscalMonth
+            ),
+            FILTER(
+                MetricEntry, 
+                MetricEntry[MetricID] = CurrentMetric
+            )
+        ),
+    
+    -- Monthly Average calculation
+    IsMonthly = TRUE && IsAverage = TRUE,
+        CALCULATE(
+            IF(IsFixed,
+                AVERAGE(MetricEntry[Numerator]),
+                AVERAGEX(
+                    FILTER(
+                        MetricEntry, 
+                        MetricEntry[MetricID] = CurrentMetric
+                    ),
+                    DIVIDE(
+                        MetricEntry[Numerator], 
+                        MetricEntry[Denominator],
+                        BLANK()
+                    )
+                )
+            ),
+            FILTER(
+                ALL(MetricEntry),
+                MetricEntry[ut_fiscalmonth] <= CurrentFiscalMonth
+            )
+        ),
+    
+    -- Default case
+    BLANK()
+)
+
+-- ================================================================
+-- YTD THRESHOLD CALCULATIONS
+-- Status:  IMPLEMENTED - Fiscal year-aware threshold scaling
+-- ================================================================
+
+YTD Min = 
+VAR CurrentFiscalMonth = MAX(MetricEntry[ut_fiscalmonth])
+VAR AnnualMin = SELECTEDVALUE(Metric[MinValue])
+VAR IsAnnual = SELECTEDVALUE(Metric[IsAnnual])
+
+RETURN
+IF(
+    IsAnnual = TRUE,
+    AnnualMin,
+    AnnualMin * CurrentFiscalMonth / 12
+)
+
+YTD Target = 
+VAR CurrentFiscalMonth = MAX(MetricEntry[ut_fiscalmonth])
+VAR AnnualTarget = SELECTEDVALUE(Metric[TargetValue])
+VAR IsAnnual = SELECTEDVALUE(Metric[IsAnnual])
+
+RETURN
+IF(
+    IsAnnual = TRUE,
+    AnnualTarget,
+    AnnualTarget * CurrentFiscalMonth / 12
+)
+
+YTD Max = 
+VAR CurrentFiscalMonth = MAX(MetricEntry[ut_fiscalmonth])
+VAR AnnualMax = SELECTEDVALUE(Metric[MaxValue])
+VAR IsAnnual = SELECTEDVALUE(Metric[IsAnnual])
+
+RETURN
+IF(
+    IsAnnual = TRUE,
+    AnnualMax,
+    AnnualMax * CurrentFiscalMonth / 12
+)
+
+-- ================================================================
+-- 6-BAND PERFORMANCE CLASSIFICATION
+-- Status:  IMPLEMENTED - Complex business logic for increasing/decreasing metrics
+-- ================================================================
+
+Performance Band = 
+VAR YTDVal = [YTD Value]
+VAR MinVal = [YTD Min]
+VAR TargetVal = [YTD Target]
+VAR MaxVal = [YTD Max]
+VAR IsDecreasing = SELECTEDVALUE(Metric[IsDecreasing])
+
+RETURN
+IF(
+    ISBLANK(YTDVal) || ISBLANK(MinVal),
+    "No Data",
+    IF(IsDecreasing,
+        -- Decreasing measure logic (lower is better)
+        SWITCH(
+            TRUE(),
+            YTDVal > MinVal * 1.5, "Dark Red Zero",
+            YTDVal > MinVal * 1.2, "Dark Red", 
+            YTDVal > MinVal, "Light Red",
+            YTDVal > TargetVal, "Yellow",
+            YTDVal > MaxVal, "Light Green",
+            "Dark Green"
+        ),
+        -- Increasing measure logic (higher is better)  
+        SWITCH(
+            TRUE(),
+            YTDVal < MinVal * 0.5, "Dark Red Zero",
+            YTDVal < MinVal * 0.8, "Dark Red",
+            YTDVal < MinVal, "Light Red", 
+            YTDVal < TargetVal, "Yellow",
+            YTDVal < MaxVal, "Light Green",
+            "Dark Green"
+        )
+    )
+)
+
+-- ================================================================
+-- BASE POINTS CALCULATION
+-- Status:  IMPLEMENTED - Performance band to points mapping
+-- ================================================================
+
+Base Points = 
+VAR PerformanceBand = [Performance Band]
+VAR TotalPotential = RELATED(MetricLink[AllocatedPoints])
+
+RETURN
+SWITCH(
+    PerformanceBand,
+    "Dark Red Zero", 0,
+    "Dark Red", TotalPotential * 0.2,
+    "Light Red", TotalPotential * 0.4,
+    "Yellow", TotalPotential * 0.6,
+    "Light Green", TotalPotential * 0.8,
+    "Dark Green", TotalPotential,
+    "No Data", BLANK(),
+    0
+)
+
+-- ================================================================
+-- ADDITIONAL POINTS INTERPOLATION
+-- Status:  IMPLEMENTED - Complex interpolation for granular scoring
+-- ================================================================
+
+Additional Points = 
+VAR YTDVal = [YTD Value]
+VAR MinVal = [YTD Min]
+VAR TargetVal = [YTD Target]
+VAR MaxVal = [YTD Max]
+VAR TotalPotential = RELATED(MetricLink[AllocatedPoints])
+VAR PerformanceBand = [Performance Band]
+VAR IsDecreasing = SELECTEDVALUE(Metric[IsDecreasing])
+VAR AdditionalPointsAvailable = TotalPotential * 0.2
+
+RETURN
+IF(
+    PerformanceBand IN {"Dark Red Zero", "Dark Green", "No Data"},
+    0,
+    IF(IsDecreasing,
+        -- Decreasing measure additional points logic
+        SWITCH(
+            PerformanceBand,
+            "Dark Red", 
+                AdditionalPointsAvailable * 
+                DIVIDE(
+                    (MinVal * 1.5) - YTDVal,
+                    (MinVal * 1.5) - (MinVal * 1.2),
+                    0
+                ),
+            "Light Red",
+                AdditionalPointsAvailable * 
+                DIVIDE(
+                    (MinVal * 1.2) - YTDVal,
+                    (MinVal * 1.2) - MinVal,
+                    0
+                ),
+            "Yellow",
+                AdditionalPointsAvailable * 
+                DIVIDE(
+                    MinVal - YTDVal,
+                    MinVal - TargetVal,
+                    0
+                ),
+            "Light Green",
+                AdditionalPointsAvailable * 
+                DIVIDE(
+                    TargetVal - YTDVal,
+                    TargetVal - MaxVal,
+                    0
+                ),
+            0
+        ),
+        -- Increasing measure additional points logic
+        SWITCH(
+            PerformanceBand,
+            "Dark Red",
+                AdditionalPointsAvailable * 
+                DIVIDE(
+                    YTDVal - (MinVal * 0.5),
+                    (MinVal * 0.8) - (MinVal * 0.5),
+                    0
+                ),
+            "Light Red",
+                AdditionalPointsAvailable * 
+                DIVIDE(
+                    YTDVal - (MinVal * 0.8),
+                    MinVal - (MinVal * 0.8),
+                    0
+                ),
+            "Yellow",
+                AdditionalPointsAvailable * 
+                DIVIDE(
+                    YTDVal - MinVal,
+                    TargetVal - MinVal,
+                    0
+                ),
+            "Light Green",
+                AdditionalPointsAvailable * 
+                DIVIDE(
+                    YTDVal - TargetVal,
+                    MaxVal - TargetVal,
+                    0
+                ),
+            0
+        )
+    )
+)
+
+-- ================================================================
+-- FINAL POINTS CALCULATION
+-- Status:  IMPLEMENTED - Base + Additional points combination
+-- ================================================================
+
+Points Earned = 
+VAR BasePoints = [Base Points]
+VAR AdditionalPoints = [Additional Points]
+
+RETURN
+IF(
+    ISBLANK(BasePoints),
+    BLANK(),
+    BasePoints + COALESCE(AdditionalPoints, 0)
+)
+
+-- ================================================================
+-- SCORECARD AGGREGATION MEASURES
+-- Status:  IMPLEMENTED - Summary and percentage calculations
+-- ================================================================
+
+Scorecard Total Points = 
+CALCULATE(
+    SUMX(
+        FILTER(
+            ALL(Metric),
+            NOT(ISBLANK([Points Earned]))
+        ),
+        [Points Earned]
+    )
+)
+
+Scorecard Percentage = 
+VAR TotalEarned = [Scorecard Total Points]
+VAR TotalPossible = 
+    CALCULATE(
+        SUM(MetricLink[AllocatedPoints]),
+        ALL(Metric)
+    )
+
+RETURN
+DIVIDE(TotalEarned, TotalPossible, 0) * 100
+
+Total Potential Points = 
+RELATED(MetricLink[AllocatedPoints])
+
+-- ================================================================
+-- HELPER AND DIAGNOSTIC MEASURES
+-- Status:  IMPLEMENTED - Debug and troubleshooting helpers
+-- ================================================================
+
+Debug - Measure Type = 
+IF(
+    SELECTEDVALUE(Metric[IsIncreasing]) = TRUE,
+    "Increasing",
+    IF(
+        SELECTEDVALUE(Metric[IsDecreasing]) = TRUE,
+        "Decreasing",
+        "Unknown"
+    )
+)
+
+Debug - Frequency Type = 
+IF(
+    SELECTEDVALUE(Metric[IsAnnual]) = TRUE,
+    "Annual",
+    IF(
+        SELECTEDVALUE(Metric[IsMonthly]) = TRUE,
+        "Monthly",
+        "Unknown"
+    )
+)
+
+Debug - Calculation Type = 
+IF(
+    SELECTEDVALUE(Metric[IsSum]) = TRUE,
+    "Sum",
+    IF(
+        SELECTEDVALUE(Metric[IsAverage]) = TRUE,
+        "Average",
+        "Unknown"
+    )
+)
+
+-- ================================================================
+-- VALIDATION MEASURES
+-- Status:  IMPLEMENTED - Business rule compliance checks
+-- ================================================================
+
+Validation - Points Total Check = 
+VAR ScorecardPoints = 
+    CALCULATE(
+        SUM(MetricLink[AllocatedPoints]),
+        ALL(Metric)
+    )
+
+RETURN
+IF(
+    ScorecardPoints = 1000,
+    "✓ Valid (1000 points)",
+    "⚠ Invalid (" & ScorecardPoints & " points)"
+)
+
+Validation - Measure Logic Check = 
+VAR IsIncreasing = SELECTEDVALUE(Metric[IsIncreasing])
+VAR IsDecreasing = SELECTEDVALUE(Metric[IsDecreasing])
+
+RETURN
+IF(
+    (IsIncreasing = TRUE && IsDecreasing = FALSE) ||
+    (IsIncreasing = FALSE && IsDecreasing = TRUE),
+    "✓ Valid Measure Type",
+    "⚠ Invalid Measure Type"
+)
+
+-- ================================================================
+-- END OF DAX MEASURE LIBRARY
+-- Total Measures: 19 (8 Core + 6 Aggregation + 5 Helper/Diagnostic)
+-- ================================================================
